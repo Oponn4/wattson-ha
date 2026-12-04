@@ -1,3 +1,8 @@
+from __future__ import annotations
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 DOMAIN = "wattson"
 SCAN_INTERVAL_SECONDS = 300
 # Obergrenze für einen einzelnen blockierenden Service-Call aus `_try_act`.
@@ -90,6 +95,16 @@ ENTITY_PERSON_SONJA         = "person.sonja"
 ENTITY_PRICE          = "sensor.electricity_price_haus"   # state in EUR/kWh
 ENTITY_PRICE_RANKING  = "sensor.electricity_price_haus"   # attr: intraday_price_ranking (float 0.0-1.0)
 ENTITY_PRICE_LEVEL    = "sensor.haus_current_hour_price_level"
+
+# Festpreis-Zeitraum (Winter 2026/27, Naturwerke flex). In [AB, BIS) kostet
+# jede kWh gleich viel; Tibber liefert keine Preise mehr. Wattson richtet
+# Lasten dann am Börsenpreis (Nord Pool, Gebiet GER = DE-LU) aus und lädt den
+# Akku nicht aus dem Netz (UC14 aus). Details: preisquelle.py.
+# Vorher/nachher: Tibber wie bisher; liefert Tibber nichts, springt Nord Pool ein.
+TARIF_FEST_AB:  datetime | None = datetime(2026, 12, 18, tzinfo=ZoneInfo("Europe/Berlin"))
+TARIF_FEST_BIS: datetime | None = datetime(2027, 4, 1, tzinfo=ZoneInfo("Europe/Berlin"))
+TARIF_FEST_EUR_KWH = 0.3591        # Arbeitspreis brutto laut Bestellung 03.12.2026
+NORDPOOL_AREA      = "GER"
 ENTITY_PV_SURPLUS     = "sensor.pv_uberschuss_der_letzen_15_minuten"
 ENTITY_T300_TANK      = "sensor.proxon_t300_temperatur_t21_behalter_mitte"
 # ⚠️ Entity-IDs mit `hwr_`-Präfix (Bereichsname). Bis v0.20.10 standen hier die

@@ -50,8 +50,11 @@ def test_kein_unbestaetigter_uc2_record_mehr():
 
 
 def test_aufwaerm_tick_fragt_tibber_nicht():
-    """Im Aufwärm-Tick fehlte `tibber.get_prices` regelmäßig — nur Log-Rauschen."""
+    """Im Aufwärm-Tick fehlte `tibber.get_prices` regelmäßig — nur Log-Rauschen.
+
+    Seit v0.20.34 läuft der Abruf über `_fetch_price_forecast` (Tibber oder Nord Pool).
+    """
     assert (
-        "await self._fetch_tibber_forecast()\n"
+        "await self._fetch_price_forecast(s, now)\n"
         "            if self.hass.state is CoreState.running else []"
     ) in QUELLE
