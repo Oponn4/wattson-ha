@@ -203,6 +203,13 @@ class WattsonTibberForecastSensor(WattsonBaseSensor):
                 for s in slots
             ],
             "anzahl_slots": len(slots),
+            # Festpreis-Zeitraum: Zustand = Börsen-Signalpreis, kosten_ct = Arbeitspreis
+            "tarif": self.coordinator.data.tarif,
+            "preisquelle": self.coordinator.data.preisquelle,
+            "kosten_ct": (
+                round(self.coordinator.data.kosten_eur_kwh * 100, 2)
+                if self.coordinator.data.kosten_eur_kwh is not None else None
+            ),
         }
 
 

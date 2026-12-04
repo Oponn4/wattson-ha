@@ -15,6 +15,10 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     AWAY_LONG_HOURS,
+    NORDPOOL_AREA,
+    TARIF_FEST_AB,
+    TARIF_FEST_BIS,
+    TARIF_FEST_EUR_KWH,
     BASELINE_FLOOR_SOC,
     BASELINE_PLAN_UID,
     BASELINE_READY_HOUR,
@@ -277,6 +281,12 @@ from .sauna import (
     sauna_termine,
 )
 from .schreiben import schreiben_bestaetigt
+from .preisquelle import (
+    festpreis_aktiv,
+    level_aus_rang,
+    parse_nordpool_response,
+    rang_im_tag,
+)
 from .start import NEUER_VERSUCH_S, fehlende_abhaengigkeiten, start_freigabe
 
 _LOGGER = logging.getLogger(__name__)
@@ -304,6 +314,11 @@ class WattsonData:
     price: float = 0.0
     price_ranking: float = 0.5
     price_level: str = "normal"
+    # Festpreis-Zeitraum: `price` ist dann der Börsen-Signalpreis, `kosten_eur_kwh`
+    # der echte Arbeitspreis (siehe preisquelle.py). Sonst ist beides Tibber.
+    tarif: str = "tibber"            # "tibber" | "festpreis"
+    preisquelle: str = "tibber"      # "tibber" | "nordpool" | "keine"
+    kosten_eur_kwh: float | None = None
 
     # PV / E3DC
     pv_power: int = 0
@@ -612,9 +627,10 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
             return True, ""
         if self._running_seit is None:
             self._running_seit = now
+        entities, dienste = self._start_abhaengigkeiten(now)
         fehlend = fehlende_abhaengigkeiten(
-            entities=self.START_ENTITIES,
-            dienste=self.START_DIENSTE,
+            entities=entities,
+            dienste=dienste,
             zustand=lambda e: self._raw_state(e),
             dienst_da=self.hass.services.has_service,
         )
@@ -630,6 +646,18 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
             _LOGGER.info("Wattson: %s", grund)
             self._start_retry_planen()
         return frei, grund
+
+    def _start_abhaengigkeiten(self, now: datetime) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Im Festpreis-Zeitraum gibt es keine Tibber-Preise — dann Nord Pool statt Tibber."""
+        if not festpreis_aktiv(now, TARIF_FEST_AB, TARIF_FEST_BIS):
+            return self.START_ENTITIES, self.START_DIENSTE
+        tibber_entities = (ENTITY_PRICE, ENTITY_PRICE_LEVEL)
+        entities = tuple(e for e in self.START_ENTITIES if e not in tibber_entities)
+        dienste = tuple(
+            "nordpool.get_price_indices_for_date" if d == "tibber.get_prices" else d
+            for d in self.START_DIENSTE
+        )
+        return entities, dienste
 
     def _raw_state(self, entity_id: str) -> str | None:
         st = self.hass.states.get(entity_id)
@@ -904,6 +932,72 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
             heute=heute, wert=wert,
         )
         return self._forecast_max_c
+
+    async def _fetch_price_forecast(self, s: WattsonData, now: datetime) -> list[PriceSlot]:
+        """Preis-Slots für die Planung, je nach Tarif aus Tibber oder Nord Pool.
+
+        Festpreis-Zeitraum: immer Nord Pool (Signalpreis, preisquelle.py).
+        Sonst Tibber; liefert Tibber nichts (Vertrag beendet, Ausfall), springt
+        Nord Pool ein — fehlende Preise sind nicht neutral (start.py).
+        """
+        if festpreis_aktiv(now, TARIF_FEST_AB, TARIF_FEST_BIS):
+            s.tarif = "festpreis"
+            s.kosten_eur_kwh = TARIF_FEST_EUR_KWH
+            slots = await self._fetch_nordpool_forecast(now)
+            s.preisquelle = "nordpool" if slots else "keine"
+            return slots
+        slots = await self._fetch_tibber_forecast()
+        if slots:
+            s.preisquelle = "tibber"
+            return slots
+        slots = await self._fetch_nordpool_forecast(now)
+        s.preisquelle = "nordpool" if slots else "keine"
+        return slots
+
+    async def _fetch_nordpool_forecast(self, now: datetime) -> list[PriceSlot]:
+        """Day-Ahead DE-LU von heute + morgen (morgen ab ~13 Uhr), 15-min-Slots."""
+        entries = self.hass.config_entries.async_entries("nordpool")
+        if not entries:
+            _LOGGER.warning("Nord Pool nicht eingerichtet — keine Börsenpreise")
+            return []
+        entry_id = entries[0].entry_id
+        heute = now.date()
+        slots: list[PriceSlot] = []
+        for tag in (heute, heute + timedelta(days=1)):
+            try:
+                response = await self.hass.services.async_call(
+                    "nordpool", "get_price_indices_for_date",
+                    {
+                        "config_entry": entry_id,
+                        "date": tag.isoformat(),
+                        "areas": [NORDPOOL_AREA],
+                        "currency": "EUR",
+                        "resolution": 15,
+                    },
+                    blocking=True, return_response=True,
+                )
+            except HomeAssistantError as e:
+                # Morgen fehlt vor ~13 Uhr regulär — nur heute ist ein Fehler
+                if tag == heute:
+                    _LOGGER.warning("Nord Pool nicht verfügbar: %s", e)
+                continue
+            slots.extend(parse_nordpool_response(response, NORDPOOL_AREA))
+        slots.sort(key=lambda x: x.start)
+        if not slots:
+            _LOGGER.warning("Nord-Pool-Forecast leer")
+        return slots
+
+    def _preis_aus_slots(self, s: WattsonData, now: datetime) -> None:
+        """Aktueller Preis, Rang und Stufe aus den Slots statt aus Tibber-Sensoren."""
+        rang = rang_im_tag(s.forecast_slots, now)
+        aktuell = next(
+            (x for x in s.forecast_slots if x.start <= now < x.end), None,
+        )
+        if aktuell is None:
+            return
+        s.price = aktuell.price
+        s.price_ranking = rang if rang is not None else 0.5
+        s.price_level = level_aus_rang(rang)
 
     async def _fetch_tibber_forecast(self) -> list[PriceSlot]:
         # Default-Call liefert nur aktuellen Tag — explizit start/end angeben
@@ -1240,11 +1334,14 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
         # Im Aufwärm-Tick (HA noch nicht `running`) gibt es `tibber.get_prices`
         # meist noch nicht — der Aufruf lieferte nur eine Warnung ins Log. Der
         # Tick handelt ohnehin nicht (v0.20.21).
+        now = dt_util.now()
         s.forecast_slots = (
-            await self._fetch_tibber_forecast()
+            await self._fetch_price_forecast(s, now)
             if self.hass.state is CoreState.running else []
         )
-        now = dt_util.now()
+        if s.preisquelle == "nordpool":
+            # Tibber-Sensoren sind dann leer oder veraltet
+            self._preis_aus_slots(s, now)
         if s.forecast_slots:
             if (w := cheapest_window(s.forecast_slots, 120, now, lookahead_hours=12)):
                 s.cheapest_2h_start, s.cheapest_2h_end, s.cheapest_2h_avg = w
@@ -3038,6 +3135,12 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
 
         if self._e3dc is None:
             _set_inactive("deaktiviert (kein E3DC konfiguriert)")
+            return
+        if s.tarif == "festpreis":
+            # Festpreis: jede kWh kostet gleich, Netzladen bringt nur Ladeverluste
+            await self._end_uc14_grid_charge_if_active(s, actions, "Festpreis")
+            s.uc_status["uc14"] = "festpreis"
+            _set_inactive("Festpreis — Netzladen spart nichts")
             return
         if not self._override.is_enabled("uc14"):
             s.uc_status["uc14"] = "disabled"
