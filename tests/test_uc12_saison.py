@@ -101,8 +101,15 @@ class TestSaisonsperre:
         e = entscheide(cooling_on=True, pv_forced=True, dwell_min=5.0)
         assert e.cool and e.kind == "dwell"
 
-    def test_hitze_kuehlt_auch_an_kuehlen_tagen(self):
+    def test_hitze_kuehlt_an_kuehlen_tagen_nicht(self):
+        """Seit v0.20.36 sperrt der kühle Tag auch den Hitze-Zweig."""
         e = entscheide(abluft_c=25.8, hitze_dauer_min=25.0)
+        assert not e.cool and e.kind == "saison"
+        assert not e.heat_forced
+        assert "auch nicht bei Hitze" in e.reason
+
+    def test_hitze_kuehlt_an_warmen_tagen_wie_bisher(self):
+        e = entscheide(abluft_c=25.8, hitze_dauer_min=25.0, aussen_max_c=26.0)
         assert e.cool and e.kind == "hitze"
 
     def test_hitze_noch_zu_kurz_bleibt_gesperrt(self):
@@ -174,3 +181,52 @@ class TestTagesMaxMerken:
 
     def test_erster_abruf(self):
         assert merken(tag=None, max_c=None, heute=HEUTE, wert=19.0) == (HEUTE, 19.0)
+
+
+def kamin(**over):
+    """UC12-Entscheidung mit den Werten vom 05.12.2026 15:55 (Kamin im Wohnzimmer)."""
+    args = {
+        "abluft_c": 26.4,
+        "pv_surplus_w": 0,
+        "expensive": True,
+        "price_level": "very_expensive",
+        "zuluft_c": 20.0,
+        "frischluft_c": 4.9,
+        "hitze_dauer_min": 85.0,
+        "aussen_max_c": 5.2,
+    }
+    args.update(over)
+    return entscheide(**args)
+
+
+class TestKamin:
+    """05.12.2026: Kamin brachte die Abluft auf 26–27 °C, draußen 4,9 °C.
+
+    Der Hitze-Zweig brach Saisonsperre und `very_expensive` und schaltete die
+    Kühlung um 15:55 ein, samt Push „Hitze 26.4°C — Kühlung läuft".
+    """
+
+    def test_kamin_kuehlt_nicht(self):
+        e = kamin()
+        assert not e.cool and e.kind == "saison"
+        assert not e.heat_forced
+
+    def test_negativprobe_ohne_vorhersage_haette_gekuehlt(self):
+        """Ohne Vorhersage greift keine Sperre: genau das Einschalten vom 05.12."""
+        e = kamin(aussen_max_c=None)
+        assert e.cool and e.kind == "hitze"
+
+    def test_laufende_hitze_kuehlung_wird_beendet(self):
+        e = kamin(cooling_on=True, heat_forced=True)
+        assert not e.cool and e.kind == "saison"
+        assert not e.heat_forced
+
+    def test_schlafmodus_am_kuehlen_tag(self):
+        e = kamin(sleep=True)
+        assert not e.cool and e.kind == "saison"
+
+    def test_sommertag_kuehlt_trotz_expensive(self):
+        """Gegenprobe: 28 °C Vorhersage, gleiche Abluft, Hitze-Zweig wie bisher."""
+        e = kamin(aussen_max_c=28.0, frischluft_c=24.0)
+        assert e.cool and e.kind == "hitze" and e.heat_forced
+

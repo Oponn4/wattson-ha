@@ -532,8 +532,9 @@ COOL_HEAT_MIN_DAUER_MIN    = 20     # min — so lange muss die Hitze anliegen, 
 # heizen (Zuluft 42 → 28 °C in einer Minute), die Sonne hatte das Haus auf
 # 24,8 °C Abluft gebracht, und bei 1822 W Überschuss schaltete der PV-Zweig die
 # Kühlung ein — bei 17 °C draußen. An einem kühlen Tag ist Sonnenwärme im Haus
-# erwünscht. Liegt die Tagesvorhersage darunter, kühlt nur noch der Hitze-Zweig.
-COOL_SAISON_MAX_C          = 21.0   # °C — Tages-Höchstwert darunter: keine weiche Kühlung
+# erwünscht. Liegt die Tagesvorhersage darunter, kühlt UC12 gar nicht — seit
+# v0.20.36 auch der Hitze-Zweig nicht mehr (Kamin, 05.12.2026).
+COOL_SAISON_MAX_C          = 21.0   # °C — Tages-Höchstwert darunter: keine UC12-Kühlung
 
 # UC12 v0.17.2 — B: Humidex-Korrektur (Schwüle), C: Trend-Korrektur.
 # Beide korrigieren die v0.17-Schwellen nach unten: bei Schwüle fühlt sich
