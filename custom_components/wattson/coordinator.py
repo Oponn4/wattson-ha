@@ -276,6 +276,7 @@ from .preisquelle import (
     level_aus_rang,
     parse_nordpool_response,
     rang_im_tag,
+    viertelstunde_start,
 )
 from .sauna import (
     SaunaPlan,
@@ -981,7 +982,7 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
                 if tag == heute:
                     _LOGGER.warning("Nord Pool nicht verfügbar: %s", e)
                 continue
-            slots.extend(parse_nordpool_response(response, NORDPOOL_AREA))
+            slots.extend(parse_nordpool_response(response, NORDPOOL_AREA, now.tzinfo))
         slots.sort(key=lambda x: x.start)
         if not slots:
             _LOGGER.warning("Nord-Pool-Forecast leer")
@@ -1002,14 +1003,21 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
     async def _fetch_tibber_forecast(self) -> list[PriceSlot]:
         # Default-Call liefert nur aktuellen Tag — explizit start/end angeben
         # damit auch morgige Day-Ahead-Preise enthalten sind (ab ~13:00 verfügbar)
+        #
+        # Start am Beginn der laufenden Viertelstunde (v0.20.35): mit `start=now`
+        # fehlte der laufende Slot. Das teuerste 2h-Fenster lag dadurch immer
+        # mindestens eine Viertelstunde in der Zukunft, „jetzt" war nie drin —
+        # UC4a senkte den T300 in den teuersten Stunden nie ab (zwei Wochen bis
+        # 04.12.2026 kein einziges Mal 45 °C). Nord Pool liefert den ganzen Tag.
         now = dt_util.now()
+        start = viertelstunde_start(now)
         end = (now + timedelta(days=2)).replace(
             hour=0, minute=0, second=0, microsecond=0,
         )
         try:
             response = await self.hass.services.async_call(
                 "tibber", "get_prices",
-                {"start": now.isoformat(), "end": end.isoformat()},
+                {"start": start.isoformat(), "end": end.isoformat()},
                 blocking=True, return_response=True,
             )
         except HomeAssistantError as e:
