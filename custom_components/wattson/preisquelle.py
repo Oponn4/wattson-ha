@@ -21,7 +21,7 @@ Reine Funktionen ohne HA-Abhängigkeit — testbar ohne Home Assistant.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, tzinfo
 
 from .forecast import PriceSlot
 
@@ -50,10 +50,15 @@ def signal_eur_kwh(spot_eur_mwh: float) -> float:
     return round((SIGNAL_SOCKEL_CT + SIGNAL_FAKTOR * spot_ct) / 100.0, 5)
 
 
-def parse_nordpool_response(response: dict | None, area: str) -> list[PriceSlot]:
+def parse_nordpool_response(
+    response: dict | None, area: str, tz: tzinfo | None = None,
+) -> list[PriceSlot]:
     """Antwort von `nordpool.get_price_indices_for_date` → PriceSlots (Signalpreis).
 
     Erwartet 15-min-Auflösung. Einträge ohne Start oder Preis werden übersprungen.
+    Nord Pool liefert UTC; mit `tz` werden die Starts in Ortszeit umgerechnet,
+    damit Uhrzeiten in Begründungen und Sensoren stimmen (05.12.2026: „teuerste
+    2h 14:15–16:15" stand für 15:15–17:15 Ortszeit).
     """
     if not response:
         return []
@@ -64,7 +69,8 @@ def parse_nordpool_response(response: dict | None, area: str) -> list[PriceSlot]
     for item in items:
         try:
             slots.append(PriceSlot(
-                start=datetime.fromisoformat(item["start"]),
+                start=(datetime.fromisoformat(item["start"]).astimezone(tz)
+                       if tz else datetime.fromisoformat(item["start"])),
                 price=signal_eur_kwh(float(item["price"])),
             ))
         except (KeyError, ValueError, TypeError):
@@ -77,6 +83,15 @@ def parse_nordpool_response(response: dict | None, area: str) -> list[PriceSlot]
             continue
         eindeutig.append(s)
     return eindeutig
+
+
+def viertelstunde_start(now: datetime) -> datetime:
+    """Beginn der laufenden Viertelstunde — Startpunkt jeder Preisabfrage.
+
+    Der laufende Slot muss in der Vorhersage stehen, sonst liegt das teuerste
+    Fenster nie auf „jetzt" (siehe `_fetch_tibber_forecast`).
+    """
+    return now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
 
 
 def festpreis_aktiv(now: datetime, ab: datetime | None, bis: datetime | None) -> bool:
