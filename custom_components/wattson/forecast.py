@@ -833,9 +833,16 @@ def cool_decision(
 
     Seit v0.20.23, aus dem 15.10.2026: liegt die Tagesvorhersage `aussen_max_c`
     unter `saison_max_c`, sind alle weichen Zweige zu (PV, cheapest_4h,
-    Hysterese). Sonnenwärme an einem kühlen Tag bleibt im Haus; kühlen darf nur
-    noch der Hitze-Zweig. Fehlt die Vorhersage (`None`), sperrt nichts — wie
-    bei `anlage_heizt` nur auf Grund von Messwerten.
+    Hysterese). Sonnenwärme an einem kühlen Tag bleibt im Haus. Fehlt die
+    Vorhersage (`None`), sperrt nichts — wie bei `anlage_heizt` nur auf Grund
+    von Messwerten.
+
+    Seit v0.20.36, aus dem 05.12.2026: die Saisonsperre gilt auch für den
+    Hitze-Zweig. Der Kamin im Wohnzimmer brachte die Abluft auf 26–27 °C bei
+    4,9 °C draußen; der Hitze-Zweig brach Saisonsperre und `very_expensive`
+    und schaltete die Kühlung ein. An einem kühlen Tag ist Lüften kostenlos,
+    und die Wärme spart später Heizenergie. Ein Kompressor ist dafür nie die
+    richtige Antwort.
     """
     # Hitze-Totband: Einstieg an der nackten Schwelle, Ausstieg erst
     # `hysteresis_c` darunter — aber nur, wenn die Hitze auch der Grund war.
@@ -872,7 +879,7 @@ def cool_decision(
         cool=False,
         reason=(
             f"kühler Tag (Außen-Forecast max {aussen_max_c:.1f}°C < "
-            f"{saison_max_c:.1f}°C) → nur Hitze kühlt "
+            f"{saison_max_c:.1f}°C) → keine Kühlung, auch nicht bei Hitze "
             f"(Abluft {abluft_c:.1f}°C, Heat-Schwelle {heat_c:.1f}°C)"
         ) if kuehler_tag else "",
         kind="saison", heat_forced=False, pv_forced=False,
@@ -897,11 +904,15 @@ def cool_decision(
             kind="heizbetrieb", heat_forced=False, pv_forced=False,
             heat_limit_c=heat_limit_c,
         )
+    elif kuehler_tag:
+        # v0.20.36: vor allen Hitze-Zweigen. An einem kühlen Tag bricht auch
+        # Hitze die Sperre nicht (Kamin, 05.12.2026).
+        entscheidung = saison
     elif ueber_schwelle and not lange_genug and not sleep:
         # Über der Schwelle, aber noch zu kurz: wie „unter Hitze" weiter
         # entscheiden, nur mit Hinweis — sonst sähe der Status aus, als hätte
         # UC12 die Abluft übersehen.
-        entscheidung = saison if kuehler_tag else _cool_soft_decision(
+        entscheidung = _cool_soft_decision(
             abluft_c=abluft_c, trigger_c=trigger_c, heat_c=heat_c,
             heat_limit_c=heat_limit_c, pv_surplus_w=pv_surplus_w,
             pv_min_w=pv_min_w, pv_band_w=pv_band_w,
@@ -957,8 +968,6 @@ def cool_decision(
             kind="unter_off", heat_forced=False, pv_forced=False,
             heat_limit_c=heat_limit_c,
         )
-    elif kuehler_tag:
-        entscheidung = saison
     else:
         entscheidung = _cool_soft_decision(
             abluft_c=abluft_c, trigger_c=trigger_c, heat_c=heat_c,
