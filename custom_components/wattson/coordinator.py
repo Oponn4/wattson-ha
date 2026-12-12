@@ -131,6 +131,7 @@ from .const import (
     LEGIONELLA_PV_START_BEFORE_H,
     LEGIONELLA_TARGET_C,
     MIN_SPREAD_EUR,
+    MISC_UC1_GEWARNT,
     MISC_UC2_PLAN,
     NORDPOOL_AREA,
     NOTIFY_SERVICE,
@@ -249,6 +250,7 @@ from .forecast import (
     hitze_uhr,
     humidex,
     is_in_window,
+    low_soc_warning_due,
     most_expensive_window,
     needs_forced_charging,
     next_deferrable_on_block,
@@ -1559,16 +1561,22 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
         await self._run_charge_mode(s, now, actions)
 
         # ── UC1: Niedrig-SOC Warnung ──────────────────────────────────────────
-        if s.car_soc > 0 and s.car_soc < SOC_WARNUNG and not s.low_soc_notified:
+        # Einmal je Tiefstand, nur ohne Kabel; der Merker überlebt HA-Neustarts.
+        gewarnt = bool(self._override.get_misc(MISC_UC1_GEWARNT))
+        uc1 = low_soc_warning_due(
+            car_soc=s.car_soc, car_plugged=s.car_connected,
+            threshold=SOC_WARNUNG, notified=gewarnt,
+        )
+        if uc1.send:
             msg = f"ORA 03 Akku niedrig: {s.car_soc:.0f}% ({s.car_range} km)"
             _LOGGER.warning("UC1: %s", msg)
             actions.append(await self._act(
                 "notify", NOTIFY_SERVICE.split(".")[1],
                 message=msg, title="⚡ Wattson: Niedriger Ladestand",
             ))
-            s.low_soc_notified = True
-        elif s.car_soc >= SOC_WARNUNG:
-            s.low_soc_notified = False
+        if uc1.notified != gewarnt:
+            await self._override.async_set_misc(MISC_UC1_GEWARNT, uc1.notified)
+        s.low_soc_notified = uc1.notified
 
         s.last_actions = actions if actions else ["Keine Änderungen"]
         self._prev = s

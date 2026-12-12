@@ -1758,3 +1758,40 @@ def uc10_evcc_abgleich(
     if evcc == "haelt" and ziel_w > 0:
         return None, "evcc hält die Batterie — UC10 pausiert"
     return ziel_w, None
+
+
+@dataclass(frozen=True)
+class LowSocDecision:
+    """Ergebnis der Niedrig-SOC-Prüfung (UC1)."""
+
+    send: bool
+    notified: bool
+
+
+def low_soc_warning_due(
+    *,
+    car_soc: float,
+    car_plugged: bool,
+    threshold: int,
+    notified: bool,
+) -> LowSocDecision:
+    """Entscheidet, ob UC1 vor niedrigem Akkustand warnt.
+
+    Gewarnt wird einmal je Tiefstand und nur ohne Kabel. Mit Kabel kümmert sich
+    evcc ums Laden; eine Warnung bringt dann nichts. Wird das Auto später bei
+    weiterhin niedrigem Stand abgesteckt, kommt die Warnung dann.
+
+    `notified` wird vom Aufrufer persistiert, damit ein HA-Neustart nicht zu
+    einer zweiten Warnung für denselben Tiefstand führt. Zurückgesetzt wird es
+    erst, wenn der Akku wieder auf oder über der Schwelle liegt.
+
+    Ein SOC von 0 oder weniger gilt als unbekannt (Sensor noch leer nach einem
+    Neustart) und ändert nichts.
+    """
+    if car_soc <= 0:
+        return LowSocDecision(send=False, notified=notified)
+    if car_soc >= threshold:
+        return LowSocDecision(send=False, notified=False)
+    if car_plugged or notified:
+        return LowSocDecision(send=False, notified=notified)
+    return LowSocDecision(send=True, notified=True)
