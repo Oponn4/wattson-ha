@@ -368,6 +368,7 @@ DEFAULT_EVCC_URL             = "http://10.42.2.203:7070"  # CT 102
 
 # Persistenz-Key für den von UC2 gesetzten Fahrplan (übersteht HA-Restart)
 MISC_UC2_PLAN = "uc2_plan"
+MISC_UC1_GEWARNT = "uc1_gewarnt"  # UC1: für den aktuellen Tiefstand schon gewarnt
 
 # Skip Locations die offensichtlich keine echte Fahrt brauchen
 SKIP_LOCATION_KEYWORDS = ("microsoft teams", "teams meeting", "zoom", "https://", "http://")
