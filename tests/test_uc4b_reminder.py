@@ -16,10 +16,10 @@ TEUER = const.UC12_EXPENSIVE_LEVELS
 SCHWELLE = const.UC4B_REMINDER_MIN_RANKING
 
 
-def _f(level: str, rang: float) -> bool:
+def _f(level: str, rang: float, festpreis: bool = False) -> bool:
     return faellig(
         price_level=level, price_ranking=rang,
-        expensive_levels=TEUER, min_ranking=SCHWELLE,
+        expensive_levels=TEUER, min_ranking=SCHWELLE, festpreis=festpreis,
     )
 
 
@@ -44,3 +44,13 @@ def test_schwelle_selbst_gilt_als_guenstig():
 @pytest.mark.parametrize("level", ["normal", "cheap", "very_cheap"])
 def test_ohne_teure_stufe_nie(level):
     assert _f(level, 1.0) is False
+
+
+@pytest.mark.parametrize("level", ["expensive", "very_expensive"])
+def test_festpreis_warnt_nie(level):
+    """23.12.2026: Signalpreis 37,5 ct, Stufe expensive, gezahlt fest 35,91 ct."""
+    assert _f(level, 0.9, festpreis=True) is False
+
+
+def test_festpreis_negativprobe_ohne_festpreis_warnt():
+    assert _f("expensive", 0.9, festpreis=False) is True

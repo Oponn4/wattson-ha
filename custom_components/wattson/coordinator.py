@@ -2274,7 +2274,8 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
         """UC4b Safety-Net: warnt wenn Heizstab läuft und Strompreis teuer ist.
 
         Teuer = Tibber-Stufe ≥ expensive **und** nicht im günstigsten Drittel
-        des Tages (v0.20.27, s. `heizstab_reminder_faellig`).
+        des Tages (v0.20.27, s. `heizstab_reminder_faellig`). Im
+        Festpreis-Zeitraum keine Warnung, Ausschalten spart dort nichts.
 
         Greift wenn EMHASS-Plan suboptimal entscheidet, ein User-Override den Stab
         vergessen lässt oder Proxon-intern den Stab anwirft. Wattson schaltet nicht
@@ -2287,6 +2288,7 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
             price_level=s.price_level, price_ranking=s.price_ranking,
             expensive_levels=UC12_EXPENSIVE_LEVELS,
             min_ranking=UC4B_REMINDER_MIN_RANKING,
+            festpreis=s.tarif == "festpreis",
         ):
             return
         if s.sleep_mode or now.hour >= UC11_QUIET_START_H or now.hour < UC11_QUIET_END_H:

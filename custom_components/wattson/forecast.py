@@ -1641,6 +1641,7 @@ def heizstab_kann_wirken(
 def heizstab_reminder_faellig(
     *, price_level: str, price_ranking: float,
     expensive_levels: tuple[str, ...], min_ranking: float,
+    festpreis: bool,
 ) -> bool:
     """Lohnt die Warnung „Heizstab läuft bei teurem Strom"?
 
@@ -1650,7 +1651,14 @@ def heizstab_reminder_faellig(
     von früh bis mittags auf teuer, und Wattson warnte fünf Minuten nach dem
     eigenen Einschalten im billigsten Slot des Tages (Rang 0,125). Billiger
     ging es an dem Tag nicht, ausschalten hätte nichts gespart.
+
+    Im Festpreis-Zeitraum gibt es keine Warnung. Preisstufe und Rang kommen
+    dann aus dem Börsen-Signalpreis, gezahlt wird aber jede kWh gleich. Am
+    23.12.2026 meldete Wattson „teurer Strom (37,5 ct)", obwohl Ausschalten
+    nichts gespart hätte.
     """
+    if festpreis:
+        return False
     if price_level not in expensive_levels:
         return False
     return price_ranking > min_ranking
