@@ -286,6 +286,28 @@ class OverrideManager:
         if self._actions.pop(entity_id, None) is not None:
             await self._async_persist()
 
+    async def async_drop_actions_before(
+        self, entity_ids: list[str], before: datetime,
+    ) -> list[str]:
+        """Records verwerfen, die vor `before` geschrieben wurden.
+
+        Für Werte, die ein Gerät selbst zurücksetzt: evcc stellt beim Abstecken
+        Lademodus und `alwaysCharge` auf den Standard zurück. Ein Record von
+        vorher beschreibt dann nicht mehr Wattsons Entscheidung, sondern nur
+        noch einen überholten Stand — beim nächsten Write sähe die Abweichung
+        wie ein Hand-Eingriff aus (Fall vom 27.12.2026). Gibt die verworfenen
+        Entity-IDs zurück.
+        """
+        dropped = [
+            eid for eid in entity_ids
+            if (rec := self._actions.get(eid)) is not None and rec.set_at <= before
+        ]
+        for eid in dropped:
+            del self._actions[eid]
+        if dropped:
+            await self._async_persist()
+        return dropped
+
     # ── Override detection ───────────────────────────────────────────────────
 
     async def async_check_action(
