@@ -1219,6 +1219,8 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
             hysterese_c=UC4B_ELEMENT_HYSTERESE_C,
         )
         s.car_connected        = self._state(ENTITY_EVCC_CONNECTED) == "on"
+        if not s.car_connected:
+            await self._forget_evcc_mode_after_unplug()
         s.car_soc              = effective_car_soc(
             connected=s.car_connected,
             evcc_soc=self._fval_or_none(ENTITY_EVCC_SOC),
@@ -1617,6 +1619,36 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
             now=now,
             until=until,
         )
+
+    async def _forget_evcc_mode_after_unplug(self) -> None:
+        """Eigene evcc-Modus-Records vergessen, sobald das Auto abgesteckt ist.
+
+        evcc setzt beim Abstecken Lademodus und `alwaysCharge` auf den
+        Standard aus `evcc.yaml` zurück. Bis v0.20.38 blieb Wattsons Record
+        (z. B. `now` von der letzten Nachtladung) stehen; beim nächsten Write
+        nach dem Wiederanstecken galt der zurückgesetzte Modus als
+        Hand-Eingriff und sperrte UC6 bis Mitternacht. Am 27.12.2026 blieb das
+        Auto so mit 16 % über Nacht ungeladen.
+
+        Verworfen wird nur, was vor dem Abstecken geschrieben wurde
+        (`last_changed` des Connected-Sensors). Writes danach und echte
+        Hand-Eingriffe (State-Context mit user_id) bleiben erkennbar.
+        """
+        st = self.hass.states.get(ENTITY_EVCC_CONNECTED)
+        if st is None or st.state != "off":
+            return
+        entities = [ENTITY_EVCC_MODE]
+        ac_entity = self._evcc_always_charge_entity()
+        if ac_entity:
+            entities.append(ac_entity)
+        dropped = await self._override.async_drop_actions_before(
+            entities, st.last_changed,
+        )
+        if dropped:
+            _LOGGER.info(
+                "UC6: Auto abgesteckt, evcc-Modus zurückgesetzt — Records "
+                "verworfen: %s", ", ".join(dropped),
+            )
 
     async def _write_evcc_mode(self, target_mode: str) -> tuple[bool, str]:
         """Wattson-Modus nach evcc schreiben — ein oder zwei Selectors.
