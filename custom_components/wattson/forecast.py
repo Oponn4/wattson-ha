@@ -323,6 +323,20 @@ def select_binding_trip(
     )
 
 
+def charge_target_soc(
+    *, festpreis: bool, evcc_limit: int | None, default: int, festpreis_ziel: int,
+) -> int:
+    """Ladeziel für UC6.
+
+    Festpreis (v0.20.40): immer `festpreis_ziel` — evcc setzt sein Limit beim
+    Abstecken auf 100 % zurück, das Ziel soll davon nicht abhängen. Sonst das
+    evcc-Limit, ohne Wert `default`.
+    """
+    if festpreis:
+        return festpreis_ziel
+    return evcc_limit or default
+
+
 def baseline_plan_needed(
     *,
     car_soc: float,
@@ -1159,6 +1173,7 @@ def decide_charge_mode(
     pv_surplus_min_w: int,
     current_mode: str | None = None,
     threshold_band_ct: float = 0.0,
+    reserve_soc: int = 0,
 ) -> ChargeDecision:
     """Lademodus bestimmen.
 
@@ -1192,6 +1207,14 @@ def decide_charge_mode(
 
     if plan_active and plan_at_risk:
         return ChargeDecision("now", "Fahrplan schafft es zeitlich nicht mehr")
+
+    # Reserve (v0.20.40, Festpreis): ohne Grundplan sorgt nur sie dafür, dass
+    # für Ungeplantes Reichweite dasteht. Darunter nicht auf das Börsenfenster
+    # warten. 0 = aus (Tibber-Zeitraum, dort hält der Grundplan die Reserve).
+    if reserve_soc and car_soc < reserve_soc:
+        return ChargeDecision(
+            "now", f"SOC {car_soc:.0f}% unter Reserve {reserve_soc}% — sofort laden"
+        )
 
     if car_soc >= limit_soc:
         return ChargeDecision("pv", f"SOC {car_soc:.0f}% ≥ Limit {limit_soc}%")

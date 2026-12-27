@@ -114,6 +114,7 @@ from .const import (
     EVCC_BATTERY_GRACE_MIN,
     EVCC_BATTERY_MODES_HALTEN,
     EVCC_PLAN_BUFFER_MINUTES,
+    FESTPREIS_ZIEL_SOC,
     FIXED_DEPARTURE_ENTITIES,
     FORECAST_REFRESH_MIN,
     HEIZSTAB_FAILSAFE_NOTIFY_COOLDOWN_MIN,
@@ -231,6 +232,7 @@ from .forecast import (
     baseline_plan_needed,
     baseline_ready_time,
     calculate_required_soc,
+    charge_target_soc,
     charge_threshold_ct,
     cheapest_window,
     consecutive_cheap_minutes_from_now,
@@ -1717,7 +1719,15 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
             # Level hängen am gleitenden Mittel, nicht am eigenen Bedarf — und
             # eine feste Cent-Grenze altert (20 ct sind im Sommer günstig und
             # im Winter unerreichbar).
-            limit_soc = self._ival(ENTITY_EVCC_LIMIT_SOC) or SOC_TARGET
+            festpreis = s.tarif == "festpreis"
+            # Festpreis: festes Ziel statt evcc-Limit. evcc setzt das Limit
+            # beim Abstecken auf 100 % zurück; das Ziel soll davon nicht abhängen.
+            limit_soc = charge_target_soc(
+                festpreis=festpreis,
+                evcc_limit=self._ival(ENTITY_EVCC_LIMIT_SOC),
+                default=SOC_TARGET,
+                festpreis_ziel=FESTPREIS_ZIEL_SOC,
+            )
             threshold_ct = self._charge_threshold(s, now, limit_soc)
             s.charge_threshold_ct = threshold_ct
             decision = decide_charge_mode(
@@ -1733,6 +1743,7 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
                 pv_surplus_min_w=UC6_SUN_SURPLUS_MIN_W,
                 current_mode=s.evcc_mode,
                 threshold_band_ct=CHARGE_THRESHOLD_HYSTERESE_CT,
+                reserve_soc=BASELINE_FLOOR_SOC if festpreis else 0,
             )
             raw_target = decision.mode
             raw_reason = decision.reason
@@ -3814,7 +3825,18 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
 
         Ein Termin-Fahrplan hat Vorrang: diese Methode läuft nur, wenn keiner
         gesetzt wurde.
+
+        Im Festpreis-Zeitraum (v0.20.40) gibt es keinen Grundplan. evcc kennt
+        dort nur den festen Preis und legte die Slots so spät wie möglich, nicht
+        in die günstigen Börsenstunden. Ziel und Zeitpunkt bestimmt UC6
+        (FESTPREIS_ZIEL_SOC, Reserve BASELINE_FLOOR_SOC).
         """
+        if s.tarif == "festpreis":
+            s.trip_reason = (f"{s.trip_reason} — Festpreis: kein Grundplan, "
+                             f"Ziel {FESTPREIS_ZIEL_SOC}% über das Börsensignal")
+            await self._clear_baseline_plan(cfg, actions, grund="Festpreis")
+            return
+
         if s.car_soc >= BASELINE_SOC:
             s.trip_reason = (f"{s.trip_reason} — Grundplan nicht nötig "
                              f"(SOC {s.car_soc:.0f}% ≥ {BASELINE_SOC}%)")
@@ -3829,7 +3851,7 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
                 f"{len(candidates)} Fahrten gedeckt, SOC {s.car_soc:.0f}% "
                 f"≥ Reserve {BASELINE_FLOOR_SOC}%)"
             )
-            await self._clear_baseline_plan(cfg, actions)
+            await self._clear_baseline_plan(cfg, actions, grund="Fahrten gedeckt")
             return
 
         ready, abfahrt = baseline_ready_time(
@@ -3889,7 +3911,7 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
         s.trip_reason = act_desc
 
     async def _clear_baseline_plan(
-        self, cfg: WattsonTripConfig, actions: list[str],
+        self, cfg: WattsonTripConfig, actions: list[str], grund: str,
     ) -> None:
         """Stehenden Grundplan aus evcc nehmen, sobald er nicht mehr nötig ist.
 
@@ -3911,7 +3933,7 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
         plan_soc = self._ival(ENTITY_EVCC_PLAN_SOC)
         if plan_soc and plan_soc == stored.get("soc"):
             _LOGGER.info(
-                "UC2: Fahrten gedeckt — lösche Grundplan (%s%%)", plan_soc,
+                "UC2: %s — lösche Grundplan (%s%%)", grund, plan_soc,
             )
             if self._dry_run:
                 # Gedächtnis NICHT leeren: in evcc steht der Plan ja weiterhin.
@@ -3922,7 +3944,7 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
             if not await self._evcc.delete_vehicle_plan(cfg.evcc_vehicle_name):
                 _LOGGER.warning("UC2: Grundplan-Löschen fehlgeschlagen — Eintrag bleibt")
                 return
-            actions.append("evcc-Grundplan gelöscht (Fahrten gedeckt)")
+            actions.append(f"evcc-Grundplan gelöscht ({grund})")
             await self._override.async_drop_action(ENTITY_EVCC_PLAN_SOC)
         else:
             _LOGGER.debug(

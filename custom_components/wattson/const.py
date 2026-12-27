@@ -243,6 +243,12 @@ BASELINE_PLAN_UID             = "baseline"
 # dieser Grenze bleibt er trotzdem, damit für Ungeplantes Reichweite dasteht
 # (30 % ≈ 110 km beim ORA). 0 schaltet die Reserve ab.
 BASELINE_FLOOR_SOC            = 30
+# Festpreis-Zeitraum (v0.20.40): jede kWh kostet gleich, also lädt das Auto
+# immer auf dieses Ziel. Wann, entscheidet nur das Börsensignal (netzdienlich)
+# und die Sonne. Der Grundplan entfällt, unter BASELINE_FLOOR_SOC wird sofort
+# geladen. Christians Vorgabe 27.12.2026: „Immer 90 %, nur die Zeiten (wenn
+# sinnvoll) netzdienlich."
+FESTPREIS_ZIEL_SOC            = 90
 # Feste Abfahrten (v0.20.32). Timestamp-Sensoren, die die nächste regelmäßige
 # Abfahrt melden — heute Sonjas Schulweg aus dem Schulkalender. Am 13.11.2026
 # stand der Grundplan auf „50 % bis 12:00", evcc legte die Slots deshalb fast
