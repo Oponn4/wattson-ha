@@ -101,3 +101,32 @@ class TestRundlauf:
             for role, option in plan(target, new_scheme=True):
                 state["mode" if role == MODE else AC] = option
             assert normalize(state["mode"], state[AC]) == target
+
+
+# ── v0.20.40: von `now` weg, wenn alwaysCharge nicht verfügbar ist ─────────
+# Im Modus `now` blendet ha-evcc den alwaysCharge-Selector aus. Am 24.12.2026
+# scheiterte deshalb jeder Wechsel von `now` zurück („Ist None nach 30 s").
+
+def test_ac_nicht_verfuegbar_mode_zuerst():
+    assert plan("pv", new_scheme=True, always_charge_available=False) == [
+        (evcc_modes.ROLE_MODE, "smart"),
+        (evcc_modes.ROLE_ALWAYS_CHARGE, "off"),
+    ]
+    assert plan("minpv", new_scheme=True, always_charge_available=False) == [
+        (evcc_modes.ROLE_MODE, "smart"),
+        (evcc_modes.ROLE_ALWAYS_CHARGE, "on"),
+    ]
+
+
+def test_ac_verfuegbar_reihenfolge_wie_bisher():
+    """Negativprobe: verfügbar bleibt alwaysCharge zuerst."""
+    assert plan("pv", new_scheme=True, always_charge_available=True)[0] == (
+        evcc_modes.ROLE_ALWAYS_CHARGE, "off",
+    )
+
+
+def test_now_schreibt_nur_mode():
+    for avail in (True, False):
+        assert plan("now", new_scheme=True, always_charge_available=avail) == [
+            (evcc_modes.ROLE_MODE, "now"),
+        ]
