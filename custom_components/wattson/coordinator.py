@@ -274,7 +274,7 @@ from .forecast import (
 from .gmaps import GoogleMapsClient
 from .kalender import abruf_faellig, abruf_intervall_min, termine_holen
 from .klima import auto_aus_grund, kuehlsperre, raumtemperatur
-from .override import OverrideManager, UCDefinition, values_equal
+from .override import OverrideManager, UCDefinition, is_unknown, values_equal
 from .preisquelle import (
     festpreis_aktiv,
     level_aus_rang,
@@ -1661,7 +1661,12 @@ class WattsonCoordinator(DataUpdateCoordinator[WattsonData]):
         Ganzes sehen.
         """
         new_scheme = self._evcc_new_scheme()
-        writes = plan_writes(target_mode, new_scheme=new_scheme)
+        ac_id = self._evcc_always_charge_entity() if new_scheme else None
+        ac_state = self._state(ac_id) if ac_id else None
+        writes = plan_writes(
+            target_mode, new_scheme=new_scheme,
+            always_charge_available=not is_unknown(ac_state),
+        )
 
         ac_entity = None
         if any(role == ROLE_ALWAYS_CHARGE for role, _ in writes):

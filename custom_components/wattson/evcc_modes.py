@@ -61,19 +61,26 @@ def normalize_mode(mode: str | None, always_charge: str | None = None) -> str:
     return "pv"
 
 
-def plan_writes(target: str, *, new_scheme: bool) -> list[tuple[str, str]]:
+def plan_writes(
+    target: str, *, new_scheme: bool, always_charge_available: bool = True,
+) -> list[tuple[str, str]]:
     """Wattson-Ziel → Liste von `(Rolle, Option)` in Schreibreihenfolge.
 
     `alwaysCharge` zuerst: beim Weg von `now` nach `pv` steht der Schalter
     womöglich noch auf `on`. Erst `mode` zu schreiben hieße, für die Dauer
     eines Ticks in `smart`+`on` (= `minpv`) zu landen — genau der Zustand, den
     dieser Wechsel gerade verlassen will.
+
+    Ausnahme (v0.20.40): steht evcc auf `now`, ist der `alwaysCharge`-Selector
+    in HA nicht verfügbar. Ein Write darauf lässt sich nicht zurücklesen
+    („Ist None nach 30 s"), und Wattson kam nie von `now` weg — am 24.12.2026
+    stündlich im Log. Dann zuerst `mode`, danach `alwaysCharge`.
     """
     if not new_scheme:
         return [(ROLE_MODE, target)]
     mode, always_charge = _TO_EVCC[target]
-    writes: list[tuple[str, str]] = []
-    if always_charge is not None:
-        writes.append((ROLE_ALWAYS_CHARGE, always_charge))
-    writes.append((ROLE_MODE, mode))
-    return writes
+    if always_charge is None:
+        return [(ROLE_MODE, mode)]
+    if not always_charge_available:
+        return [(ROLE_MODE, mode), (ROLE_ALWAYS_CHARGE, always_charge)]
+    return [(ROLE_ALWAYS_CHARGE, always_charge), (ROLE_MODE, mode)]
